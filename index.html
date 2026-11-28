@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Muscu</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Muscu">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><h1 id="title">Muscu</h1></header>
+<main id="view"></main>
+
+<nav class="tabs" id="tabs" aria-label="Navigation">
+  <button data-action="tab" data-id="saisie"><span class="ico">✏️</span>Saisir</button>
+  <button data-action="tab" data-id="exos"><span class="ico">🏋️</span>Exercices</button>
+  <button data-action="tab" data-id="prog"><span class="ico">📈</span>Progrès</button>
+  <button data-action="tab" data-id="data"><span class="ico">💾</span>Données</button>
+</nav>
+
+<div id="sheet" hidden></div>
+<div id="toast" hidden></div>
+<input type="file" id="importFile" accept=".json,application/json" hidden>
+
+<noscript><p style="padding:16px">Cette application a besoin de JavaScript.</p></noscript>
+<script src="app.js"></script>
+</body>
+</html>
