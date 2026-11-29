@@ -11,7 +11,8 @@ var START_DATE = '2026-11-28';
 var TYPES = {
   halt: { label: 'Haltères', unit: 'par haltère' },
   cote: { label: 'Barre ou machine', unit: 'par côté' },
-  corps: { label: 'Poids du corps', unit: '' }
+  corps: { label: 'Poids du corps', unit: '' },
+  cardio: { label: 'Vitesse et temps (cardio)', unit: '' }
 };
 
 /* ---------- Utilitaires ---------- */
@@ -109,7 +110,7 @@ function seed() {
   E(p, 'Biceps devant la salle de massage', 'cote', 35);
   E(p, 'Avant-bras', 'cote', 15);
 
-  return { version: 3, created: todayISO(), lastExport: null, parts: parts, exercises: exs, logs: [] };
+  return { version: 4, created: todayISO(), lastExport: null, parts: parts, exercises: exs, logs: [], weights: [] };
 }
 
 /* ---------- Stockage ---------- */
@@ -138,7 +139,7 @@ function migrateV3(o) {
   }
 }
 function normalize(o) {
-  o.parts = o.parts || []; o.exercises = o.exercises || []; o.logs = o.logs || [];
+  o.parts = o.parts || []; o.exercises = o.exercises || []; o.logs = o.logs || []; o.weights = o.weights || [];
   o.exercises.forEach(function (e) {
     if (!e.values) e.values = [];
     if (!e.group) e.group = '';
@@ -150,6 +151,7 @@ function normalize(o) {
   });
   if ((o.version || 1) < 2) { migrateV2(o); o.version = 2; }
   if (o.version < 3) { migrateV3(o); o.version = 3; }
+  if (o.version < 4) { o.version = 4; }
   return o;
 }
 function load() {
@@ -195,17 +197,72 @@ function wLabel(e, w) {
 }
 function startInfo(e) {
   if (e.type === 'corps') return 'poids du corps';
+  if (e.type === 'cardio') return 'vitesse et temps (cardio)';
   if (e.weight != null) return fmtN(e.weight) + ' kg ' + unitOf(e);
   if (e.startText) return 'valeurs notées : ' + e.startText;
   return 'poids non défini';
 }
+function parseDur(str, plain) {
+  var t = String(str == null ? '' : str).trim().toLowerCase().replace(',', '.');
+  if (t === '') return null;
+  var m;
+  if ((m = t.match(/^(\d+(?:\.\d+)?)$/))) return Math.round(parseFloat(m[1]) * plain);
+  if ((m = t.match(/^(\d+):(\d{1,2})$/))) return +m[1] * 60 + +m[2];
+  if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(?:min|mn|m)\s*(?:(\d+)\s*(?:s|sec)?)?$/))) return Math.round(parseFloat(m[1]) * 60) + (m[2] ? +m[2] : 0);
+  if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(?:s|sec)$/))) return Math.round(parseFloat(m[1]));
+  return null;
+}
+function fmtDur(sec) {
+  var m = Math.floor(sec / 60), r = sec % 60;
+  if (m && r) return m + ' min ' + r + ' s';
+  if (m) return m + ' min';
+  return r + ' s';
+}
+function fmtDurInput(sec, plain) {
+  if (sec == null) return '';
+  if (plain === 60) return sec % 60 === 0 ? String(sec / 60) : Math.floor(sec / 60) + ':' + pad(sec % 60);
+  return sec < 60 ? String(sec) : Math.floor(sec / 60) + ':' + pad(sec % 60);
+}
+function cardioKind(e) {
+  return logsOf(e.id).some(function (l) { return l.sets.some(function (s) { return s.v != null; }); }) ? 'speed' : 'time';
+}
 function metric(e, l) {
+  if (e.type === 'cardio') {
+    if (cardioKind(e) === 'speed') {
+      var sv = l.sets.map(function (s) { return s.v; }).filter(function (v) { return v != null; });
+      return sv.length ? Math.max.apply(null, sv) : null;
+    }
+    var tot = 0, any = false;
+    l.sets.forEach(function (s) { if (s.d != null) { tot += s.d; any = true; } });
+    return any ? Math.round(tot / 6) / 10 : null;
+  }
   var vals = l.sets.map(function (s) { return e.type === 'corps' ? s.r : s.w; }).filter(function (v) { return v != null; });
   return vals.length ? Math.max.apply(null, vals) : null;
 }
 function metricLabel(e, v) {
   if (v == null) return '—';
+  if (e.type === 'cardio') return fmtN(v) + (cardioKind(e) === 'speed' ? ' km/h' : ' min');
   return e.type === 'corps' ? v + ' rép.' : fmtN(v) + ' kg ' + unitOf(e);
+}
+function metricNote(e) {
+  if (e.type === 'corps') return 'Meilleure série de chaque séance, en répétitions.';
+  if (e.type === 'cardio') return cardioKind(e) === 'speed' ? 'Vitesse la plus élevée de chaque séance, en km/h.' : 'Durée totale de chaque séance, en minutes.';
+  return 'Poids le plus lourd de chaque séance, en kg ' + unitOf(e) + '.';
+}
+function typeLabel(e) {
+  if (e.type === 'corps') return 'poids du corps';
+  if (e.type === 'cardio') return 'vitesse et temps';
+  return 'poids ' + unitOf(e);
+}
+function typeBadge(e) {
+  if (e.type === 'corps') return '🧍 Poids du corps (répétitions seulement)';
+  if (e.type === 'cardio') return '🏃 Vitesse et temps (cardio)';
+  return '⚖️ Poids <b>' + esc(unitOf(e)) + '</b>';
+}
+function setLabel(e) { return e.type === 'cardio' ? 'Intervalle ' : 'Série '; }
+function countLabel(e, n) {
+  var w = e.type === 'cardio' ? 'intervalle' : 'série';
+  return n + ' ' + w + (n > 1 ? 's' : '');
 }
 function stats(e) {
   var ls = logsOf(e.id), pts = [], best = null;
@@ -220,14 +277,41 @@ function stats(e) {
   return { logs: ls, pts: pts, best: best, last: last, lastV: last ? metric(e, last) : null };
 }
 function setText(e, s) {
+  if (e.type === 'cardio') {
+    var bits = [];
+    if (s.v != null) bits.push(fmtN(s.v) + ' km/h');
+    if (s.d != null) bits.push('pendant ' + fmtDur(s.d));
+    if (s.rest != null) bits.push('repos ' + fmtDur(s.rest));
+    if (bits.length) return bits.join(', ');
+    if (s.w == null && s.r == null) return 'non renseigné';
+  }
   var r = s.r != null ? s.r + ' répétitions' : 'répétitions non renseignées';
   if (e.type === 'corps') return r + ' (poids du corps)';
   var w = s.w != null ? fmtN(s.w) + ' kg ' + unitOf(e) : 'poids non renseigné';
   return w + ' × ' + r;
 }
+function setLines(e, l) {
+  var sets = l.sets;
+  if (e.type !== 'cardio' && sets.length > 1) {
+    var f = sets[0];
+    if (sets.every(function (x) { return x.w === f.w && x.r === f.r; })) return [sets.length + ' séries · ' + setText(e, f)];
+  }
+  return sets.map(function (x, i) { return setLabel(e) + (i + 1) + ' · ' + setText(e, x); });
+}
+
+/* ---------- Poids de corps ---------- */
+function weightOn(date) { return S.weights.find(function (w) { return w.date === date; }); }
+function setWeight(date, kg) {
+  S.weights = S.weights.filter(function (w) { return w.date !== date; });
+  if (kg != null) S.weights.push({ date: date, kg: kg });
+  S.weights.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  save();
+}
+function weightPts() { return S.weights.map(function (w) { return { date: w.date, v: w.kg }; }); }
+function weightOK(v) { return v != null && v >= 20 && v <= 400; }
 
 /* ---------- Interface : état ---------- */
-var ui = { tab: 'home', progOpen: {}, date: todayISO(), partId: null, open: {}, back: null, logEx: null, logDate: null, lastW: null };
+var ui = { tab: 'home', progView: null, openSess: {}, openSessPart: {}, progOpen: {}, date: todayISO(), partId: null, open: {}, back: null, logEx: null, logDate: null, lastW: null };
 
 function toast(msg) {
   var t = $('#toast');
@@ -317,6 +401,32 @@ function lastDateOfPart(pid) {
   exsOf(pid).forEach(function (e) { logsOf(e.id).forEach(function (l) { if (!best || l.date > best) best = l.date; }); });
   return best;
 }
+function suggestParts() {
+  return parts().filter(function (p) { return exsOf(p.id).length; })
+    .map(function (p) { return { p: p, last: lastDateOfPart(p.id) }; })
+    .sort(function (a, b) {
+      if (!a.last && !b.last) return a.p.order - b.p.order;
+      if (!a.last) return -1;
+      if (!b.last) return 1;
+      return a.last < b.last ? -1 : a.last > b.last ? 1 : a.p.order - b.p.order;
+    }).slice(0, 2);
+}
+function vWeightCard() {
+  var pts = weightPts();
+  var h = '<section class="card"><h3>⚖️ Mon poids</h3>';
+  if (pts.length) {
+    var last = pts[pts.length - 1], first = pts[0];
+    h += '<p><b style="font-size:22px">' + fmtN(last.v) + ' kg</b> <span class="muted">le ' + fmtDate(last.date) + '</span></p>';
+    if (pts.length > 1) {
+      var d = Math.round((last.v - first.v) * 10) / 10;
+      h += '<p class="muted">' + (d === 0 ? 'Stable' : (d > 0 ? '+' : '−') + fmtN(Math.abs(d)) + ' kg') + ' depuis le ' + fmtDate(first.date) + '</p>';
+    }
+    h += chartSVG(pts, true);
+  } else {
+    h += '<p class="muted">Aucune pesée enregistrée. Ajoute ton poids pour voir sa courbe ici.</p>';
+  }
+  return h + '<button class="btn" data-action="open-weight">＋ Ajouter ou modifier mon poids</button></section>';
+}
 function vHome() {
   var dates = uniqDates();
   var h = '<section class="hero"><h2>Salut Ilyas 👋</h2>';
@@ -329,6 +439,15 @@ function vHome() {
   }
   h += '</section>';
   if (backupDue()) h += '<div class="warn">💾 Pas de sauvegarde récente. Une touche suffit :<button class="btn small" data-action="export-json">Sauvegarder maintenant</button></div>';
+  var sg = suggestParts();
+  if (sg.length) {
+    h += '<section class="card"><h3>💡 À faire aujourd\u2019hui</h3><p class="muted">Les 2 parties du corps que tu as faites il y a le plus longtemps.</p>' +
+      sg.map(function (x) {
+        return '<button class="sugg" data-action="go-part" data-id="' + x.p.id + '"><span><b>' + esc(x.p.name) + '</b>' +
+          '<small>' + (x.last ? 'Dernière fois : ' + fmtDate(x.last) + ' (' + daysAgo(x.last) + ')' : 'Jamais faite') + '</small></span><span class="plus">›</span></button>';
+      }).join('') + '</section>';
+  }
+  h += vWeightCard();
   h += '<div class="homegrid">' +
     '<button data-action="tab" data-id="exos"><span class="ico">🏋️</span>Exercices</button>' +
     '<button data-action="tab" data-id="prog"><span class="ico">📈</span>Progrès</button>' +
@@ -337,6 +456,11 @@ function vHome() {
   return h;
 }
 
+function weightField() {
+  var w = weightOn(ui.date);
+  return '<label class="field"><span>Mon poids ce jour-là (kg)' + (w ? '' : ' — à renseigner') + '</span>' +
+    '<input type="text" inputmode="decimal" id="dayWeight" placeholder="ex. 78,5" value="' + (w ? fmtN(w.kg) : '') + '"></label>';
+}
 function vSaisie() {
   var ps = parts();
   if (!ps.length) return '<div class="card"><p>Aucune partie du corps. Va dans « Exercices » pour en ajouter.</p></div>';
@@ -344,7 +468,7 @@ function vSaisie() {
   var day = S.logs.filter(function (l) { return l.date === ui.date; });
   var h = '';
   if (backupDue()) h += '<div class="warn">💾 Pas de sauvegarde récente. Une touche suffit :<button class="btn small" data-action="export-json">Sauvegarder maintenant</button></div>';
-  h += '<section class="card"><label class="field"><span>Date de la séance</span><input type="date" id="dayDate" value="' + esc(ui.date) + '"></label>' +
+  h += '<section class="card"><label class="field"><span>Date de la séance</span><input type="date" id="dayDate" value="' + esc(ui.date) + '"></label>' + weightField() +
     '<p class="muted">' + (day.length ? day.length + ' exercice' + (day.length > 1 ? 's' : '') + ' enregistré' + (day.length > 1 ? 's' : '') + ' ce jour-là' : 'Aucun exercice enregistré à cette date') + '</p></section>';
   h += '<div class="pills">' + ps.map(function (p) {
     var n = exsOf(p.id).filter(function (e) { return logFor(e.id, ui.date); }).length;
@@ -358,7 +482,7 @@ function vSaisie() {
     return '<div class="row"><button class="row-main" data-action="open-log" data-id="' + e.id + '">' +
       '<span class="row-title">' + esc(e.name) + '</span><span class="row-sub">' + esc(sub) + '</span>' +
       (e.note ? '<span class="row-note">' + esc(e.note) + '</span>' : '') + '</button>' +
-      '<span class="row-end">' + (l ? '<span class="done">✓ ' + l.sets.length + ' série' + (l.sets.length > 1 ? 's' : '') + '</span>' : '<span class="plus">＋</span>') +
+      '<span class="row-end">' + (l ? '<span class="done">✓ ' + countLabel(e, l.sets.length) + '</span>' : '<span class="plus">＋</span>') +
       '<button class="icon" data-action="open-detail" data-id="' + e.id + '" aria-label="Historique et progression">📈</button></span></div>';
   }, false);
   h += '<button class="btn" data-action="new-ex" data-id="' + p.id + '">＋ Ajouter un exercice à « ' + esc(p.name) + ' »</button>';
@@ -402,19 +526,44 @@ function evoHTML(e, st) {
   var d = Math.round((last.v - first.v) * 100) / 100;
   var cls = d > 0 ? 'up' : d < 0 ? 'down' : 'flat';
   var sign = d > 0 ? '+' : d < 0 ? '−' : '';
-  var txt = e.type === 'corps' ? sign + Math.abs(d) + ' rép.' : sign + fmtN(Math.abs(d)) + ' kg ' + unitOf(e);
+  var txt = e.type === 'corps' ? sign + Math.abs(d) + ' rép.' : e.type === 'cardio' ? sign + fmtN(Math.abs(d)) + (cardioKind(e) === 'speed' ? ' km/h' : ' min') : sign + fmtN(Math.abs(d)) + ' kg ' + unitOf(e);
   return '<small class="evo ' + cls + '">' + (d === 0 ? 'Stable' : txt) + ' <span class="muted" style="font-weight:400">depuis le ' + fmtDate(first.date) + '</span></small>';
 }
 
-function vProg() {
+function vSessions() {
   var dates = uniqDates();
-  var tracked = S.exercises.filter(function (e) { return logsOf(e.id).length; }).length;
-  var h = '<div class="tiles"><div class="tile"><b>' + dates.length + '</b><span>séance' + (dates.length > 1 ? 's' : '') + '</span></div>' +
-    '<div class="tile"><b>' + tracked + '</b><span>exercice' + (tracked > 1 ? 's' : '') + ' suivi' + (tracked > 1 ? 's' : '') + '</span></div>' +
-    '<div class="tile"><b>' + (dates.length ? fmtDate(dates[0]).slice(0, 5) : '—') + '</b><span>dernière séance</span></div></div>';
-  if (!dates.length) {
-    return h + '<div class="card"><p><b>Aucune séance enregistrée pour l\u2019instant.</b></p><p class="muted">Va dans « Saisir » pour enregistrer tes séries après ta séance. Ta progression apparaîtra ici.</p></div>';
-  }
+  var h = '<button class="btn small" data-action="prog-back">← Progrès</button>';
+  if (!dates.length) return h + '<div class="card"><p class="muted">Aucune séance enregistrée pour l\u2019instant.</p></div>';
+  dates.forEach(function (d) {
+    var ps = partsDone(d), open = !!ui.openSess[d], w = weightOn(d);
+    h += '<section class="card"><button class="part-toggle" data-action="toggle-sess" data-id="' + d + '"><span class="chev">' + (open ? '▾' : '▸') + '</span>' +
+      '<span><b>' + fmtDate(d) + '</b><small>' + daysAgo(d) + ' · ' + esc(ps.map(function (p) { return p.name; }).join(', ')) + '</small></span></button>';
+    if (open) {
+      if (w) h += '<p class="muted">⚖️ Poids ce jour-là : ' + fmtN(w.kg) + ' kg</p>';
+      ps.forEach(function (p) {
+        var key = d + '|' + p.id, po = !!ui.openSessPart[key];
+        var items = exsOf(p.id).filter(function (e) { return logFor(e.id, d); });
+        h += '<div class="subpart"><button class="part-toggle" data-action="toggle-sesspart" data-id="' + key + '"><span class="chev">' + (po ? '▾' : '▸') + '</span>' +
+          '<span><b>' + esc(p.name) + '</b><small>' + items.length + ' exercice' + (items.length > 1 ? 's' : '') + '</small></span></button>';
+        if (po) {
+          items.forEach(function (e) {
+            var l = logFor(e.id, d);
+            h += '<button class="exlog" data-action="open-log" data-id="' + e.id + '" data-date="' + d + '"><b>' + esc(e.name) + '</b>' +
+              (e.group ? '<small>Parcours « ' + esc(e.group) + ' »</small>' : '') +
+              setLines(e, l).map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('') +
+              (l.note ? '<span>📝 ' + esc(l.note) + '</span>' : '') + '</button>';
+          });
+        }
+        h += '</div>';
+      });
+      h += '<button class="btn small" data-action="goto-day" data-id="' + d + '">✏️ Ouvrir dans Saisir</button>';
+    }
+    h += '</section>';
+  });
+  return h;
+}
+function vProgression() {
+  var h = '<button class="btn small" data-action="prog-back">← Progrès</button>';
   parts().forEach(function (p) {
     var last = lastDateOfPart(p.id);
     var open = !!last && !!ui.progOpen[p.id];
@@ -431,15 +580,16 @@ function vProg() {
     }
     h += '</section>';
   });
-  h += '<section class="card"><h3>Dernières séances</h3>' + dates.slice(0, 10).map(function (d) {
-    var names = [], n = 0;
-    parts().forEach(function (p) {
-      var c = exsOf(p.id).filter(function (e) { return logFor(e.id, d); }).length;
-      if (c) { names.push(p.name); n += c; }
-    });
-    return '<button class="sess" data-action="goto-day" data-id="' + d + '"><b>' + fmtDate(d) + '</b><small>' + esc(names.join(', ')) + ' · ' + n + ' exercice' + (n > 1 ? 's' : '') + '</small></button>';
-  }).join('') + '</section>';
   return h;
+}
+function vProg() {
+  if (ui.progView === 'sessions') return vSessions();
+  if (ui.progView === 'progression') return vProgression();
+  var dates = uniqDates();
+  return '<div class="tiles two"><div class="tile"><b>' + dates.length + '</b><span>séance' + (dates.length > 1 ? 's' : '') + '</span></div>' +
+    '<div class="tile"><b>' + (dates.length ? fmtDate(dates[0]).slice(0, 5) : '—') + '</b><span>dernière séance</span></div></div>' +
+    '<button class="bigbtn" data-action="prog-sessions"><span class="ico">🕘</span><span><b>Dernières séances</b><small>L\u2019historique, séance par séance</small></span></button>' +
+    '<button class="bigbtn" data-action="prog-progression"><span class="ico">📈</span><span><b>Progression</b><small>Poids et graphiques, par partie du corps</small></span></button>';
 }
 
 function vData() {
@@ -463,10 +613,9 @@ function vData() {
 var TITLES = { home: 'Accueil', saisie: 'Saisir une séance', exos: 'Mes exercices', prog: 'Ma progression', data: 'Mes données' };
 function render(keepScroll) {
   var y = window.scrollY || 0;
-  $('#title').textContent = TITLES[ui.tab] || 'Muscu';
+  $('#title').textContent = ui.tab === 'prog' && ui.progView ? (ui.progView === 'sessions' ? 'Dernières séances' : 'Progression') : (TITLES[ui.tab] || 'Muscu');
   var f = { home: vHome, saisie: vSaisie, exos: vExos, prog: vProg, data: vData }[ui.tab] || vSaisie;
   $('#view').innerHTML = f();
-  $('#homeBtn').hidden = ui.tab === 'home';
   var tabs = document.querySelectorAll('#tabs button');
   Array.prototype.forEach.call(tabs, function (b) { b.classList.toggle('on', b.dataset.id === ui.tab); });
   window.scrollTo(0, keepScroll === false ? 0 : y);
@@ -495,6 +644,17 @@ function sheetHead(title, sub) {
 
 /* ---------- Saisie d'un exercice ---------- */
 function setsHTML(e, sets) {
+  if (e.type === 'cardio') {
+    var hc = '<div class="setshead cardio"><span>#</span><span>km/h</span><span>Durée</span><span>Repos (s)</span><span></span></div>';
+    sets.forEach(function (s, i) {
+      hc += '<div class="setrow cardio" data-i="' + i + '"><span class="n">' + (i + 1) + '</span>' +
+        '<input class="cv" type="text" inputmode="decimal" placeholder="km/h" aria-label="Vitesse de l\u2019intervalle ' + (i + 1) + ' en km/h" value="' + (s.v != null ? fmtN(s.v) : '') + '">' +
+        '<input class="cd" type="text" inputmode="text" placeholder="2:30" aria-label="Durée de l\u2019intervalle ' + (i + 1) + '" value="' + fmtDurInput(s.d, 60) + '">' +
+        '<input class="cr" type="text" inputmode="numeric" placeholder="30" aria-label="Repos après l\u2019intervalle ' + (i + 1) + ', en secondes" value="' + fmtDurInput(s.rest, 1) + '">' +
+        '<button class="icon" data-action="del-set" data-i="' + i + '" aria-label="Retirer l\u2019intervalle">✕</button></div>';
+    });
+    return hc;
+  }
   var nowt = e.type === 'corps';
   var h = '<div class="setshead ' + (nowt ? 'nowt' : '') + '"><span>Série</span>' +
     (nowt ? '' : '<span>Poids (kg ' + esc(unitOf(e)) + ')</span>') + '<span>Répétitions</span><span></span></div>';
@@ -509,13 +669,17 @@ function setsHTML(e, sets) {
 function readSets() {
   var rows = document.querySelectorAll('#sets .setrow'), out = [];
   Array.prototype.forEach.call(rows, function (row) {
+    if (row.classList.contains('cardio')) {
+      out.push({ v: parseN(row.querySelector('.cv').value), d: parseDur(row.querySelector('.cd').value, 60), rest: parseDur(row.querySelector('.cr').value, 1) });
+      return;
+    }
     var w = row.querySelector('.w'), r = row.querySelector('.r');
     var rv = parseN(r ? r.value : null);
     out.push({ w: w ? parseN(w.value) : null, r: rv == null ? null : Math.round(rv) });
   });
   return out;
 }
-function copySet(s) { return { w: s.w, r: s.r }; }
+function copySet(s) { return { w: s.w, r: s.r, v: s.v, d: s.d, rest: s.rest }; }
 function uniform(sets) {
   if (!sets.length) return null;
   var f = sets[0];
@@ -541,8 +705,9 @@ function simpleBody(e, st, date, note) {
   return h;
 }
 function detailBody(e, sets, date, note) {
-  return '<p class="muted">Une ligne par série.</p><div id="sets">' + setsHTML(e, sets) + '</div>' +
-    '<button class="btn" data-action="add-set">＋ Ajouter une série</button>' + dateNoteFields(date, note);
+  var cardio = e.type === 'cardio';
+  return '<p class="muted">' + (cardio ? 'Une ligne par intervalle. Tout est facultatif.' : 'Une ligne par série.') + '</p><div id="sets">' + setsHTML(e, sets) + '</div>' +
+    '<button class="btn" data-action="add-set">＋ Ajouter ' + (cardio ? 'un intervalle' : 'une série') + '</button>' + dateNoteFields(date, note);
 }
 function updateSum() {
   var s = $('#sumline'), n = $('#sn'), r = $('#sr');
@@ -563,6 +728,13 @@ function openLog(exId, date, back) {
   var e = exById(exId); if (!e) return;
   ui.back = back || null; ui.logEx = exId; ui.logDate = date || ui.date; ui.lastW = null;
   var existing = logFor(exId, ui.logDate), st = null, detailSets = null;
+  if (e.type === 'cardio') {
+    if (existing) detailSets = existing.sets.map(copySet);
+    else {
+      var pls = logsOf(exId), pv = pls.length ? pls[pls.length - 1] : null;
+      detailSets = pv && pv.sets.length ? pv.sets.map(copySet) : [{ v: null, d: null, rest: null }];
+    }
+  }
   if (existing) {
     var sets = existing.sets.map(copySet);
     st = uniform(sets);
@@ -579,6 +751,7 @@ function openLog(exId, date, back) {
   var p = partById(e.partId);
   var h = sheetHead(e.name, (p ? p.name : '') + (e.group ? ' · ' + e.group : '') + ' · ' + fmtDate(ui.logDate));
   h += '<div class="unitbar">' + (e.type === 'corps' ? '🧍 <b>Poids du corps</b> : note seulement les répétitions.' :
+    e.type === 'cardio' ? '🏃 <b>Vitesse (km/h)</b>, <b>durée</b> (2 = 2 min, 2:30 = 2 min 30 s) et <b>repos</b> en secondes, par intervalle.' :
     '⚖️ Poids saisi : <b>' + esc(unitOf(e)) + '</b> (jamais le total).') + '</div>';
   if (e.note) h += '<div class="note">' + esc(e.note) + '</div>';
   if (e.type !== 'corps' && e.values && e.values.length) {
@@ -598,8 +771,8 @@ function saveLog() {
   var e = exById(ui.logEx); if (!e) return;
   var sets = [];
   if ($('#sets')) {
-    sets = readSets().filter(function (s) { return s.w != null || s.r != null; });
-    if (!sets.length) { toast('Ajoute au moins une série'); return; }
+    sets = readSets().filter(function (s) { return s.w != null || s.r != null || s.v != null || s.d != null || s.rest != null; });
+    if (!sets.length) { toast(e.type === 'cardio' ? 'Ajoute au moins un intervalle' : 'Ajoute au moins une série'); return; }
   } else {
     var n = Math.min(30, Math.max(1, Math.round(parseN($('#sn').value) || 0)));
     if (!parseN($('#sn').value)) { toast('Indique le nombre de séries'); return; }
@@ -637,7 +810,7 @@ function openDetail(id) {
   ui.back = null;
   var st = stats(e), p = partById(e.partId);
   var h = sheetHead(e.name, (p ? p.name : '') + (e.group ? ' · parcours « ' + e.group + ' »' : ''));
-  h += '<div class="unitbar">' + (e.type === 'corps' ? '🧍 Poids du corps (répétitions seulement)' : '⚖️ Poids <b>' + esc(unitOf(e)) + '</b>') + '</div>';
+  h += '<div class="unitbar">' + typeBadge(e) + '</div>';
   if (e.note) h += '<div class="note">' + esc(e.note) + '</div>';
   h += '<div class="stats3">' +
     '<div class="stat">Départ<br><b>' + esc(startInfo(e)) + '</b>' + fmtDate(e.weightDate) + '</div>' +
@@ -645,7 +818,7 @@ function openDetail(id) {
     '<div class="stat">Meilleur<br><b>' + esc(st.best ? metricLabel(e, st.best.v) : '—') + '</b>' + (st.best ? fmtDate(st.best.date) : '') + '</div></div>';
   if (st.pts.length) {
     h += chartSVG(st.pts, true);
-    h += '<p class="muted">' + (e.type === 'corps' ? 'Meilleure série de chaque séance, en répétitions.' : 'Poids le plus lourd de chaque séance, en kg ' + esc(unitOf(e)) + '.') + '</p>';
+    h += '<p class="muted">' + esc(metricNote(e)) + '</p>';
   } else {
     h += '<p class="muted">Pas encore de séance enregistrée : le graphique apparaîtra après ta première saisie.</p>';
   }
@@ -655,7 +828,7 @@ function openDetail(id) {
     h += '<h3 style="margin-top:14px">Historique</h3>';
     st.logs.slice().reverse().forEach(function (l) {
       h += '<button class="hist" data-action="open-log" data-id="' + e.id + '" data-date="' + l.date + '" data-from="detail"><b>' + fmtDate(l.date) + '</b>' +
-        l.sets.map(function (s, i) { return '<span>Série ' + (i + 1) + ' · ' + esc(setText(e, s)) + '</span>'; }).join('') +
+        l.sets.map(function (s, i) { return '<span>' + setLabel(e) + (i + 1) + ' · ' + esc(setText(e, s)) + '</span>'; }).join('') +
         (l.note ? '<span>📝 ' + esc(l.note) + '</span>' : '') + '</button>';
     });
   }
@@ -675,7 +848,7 @@ function openExForm(id, partId, back) {
   }).join('') + '</select></label>';
   h += '<label class="field"><span>Matériel</span><select id="f_type">' + Object.keys(TYPES).map(function (k) {
     var t = TYPES[k];
-    return '<option value="' + k + '"' + (k === e.type ? ' selected' : '') + '>' + t.label + (t.unit ? ' (poids ' + t.unit + ')' : ' (répétitions seulement)') + '</option>';
+    return '<option value="' + k + '"' + (k === e.type ? ' selected' : '') + '>' + t.label + (k === 'cardio' ? ' (vitesse, durée, repos)' : t.unit ? ' (poids ' + t.unit + ')' : ' (répétitions seulement)') + '</option>';
   }).join('') + '</select></label>';
   h += '<div id="f_wbox"><label class="field"><span>Poids de départ (kg, <span id="f_unit"></span>)</span><input type="text" inputmode="decimal" id="f_weight" value="' + (e.weight != null ? fmtN(e.weight) : '') + '" placeholder="laisser vide si plusieurs poids"></label>';
   h += '<details' + ((e.values && e.values.length) || e.startText ? ' open' : '') + '><summary>Plusieurs poids notés (facultatif)</summary>' +
@@ -684,8 +857,8 @@ function openExForm(id, partId, back) {
   h += '<label class="field"><span>Parcours (facultatif)</span><input type="text" id="f_group" list="f_groups" value="' + esc(e.group) + '" placeholder="ex. Biceps avec haltères">' +
     '<datalist id="f_groups">' + Object.keys(groups).map(function (g) { return '<option value="' + esc(g) + '">'; }).join('') + '</datalist></label>';
   h += '<label class="field"><span>Note / réglages (facultatif)</span><input type="text" id="f_note" value="' + esc(e.note) + '"></label>';
-  h += '<div class="setshead" style="grid-template-columns:1fr 1fr"><span>Séries par défaut</span><span>Répétitions par défaut</span></div>' +
-    '<div class="setshead" style="grid-template-columns:1fr 1fr;margin-top:4px"><input type="text" inputmode="numeric" id="f_sets" value="' + (e.sets || 4) + '"><input type="text" inputmode="numeric" id="f_reps" value="' + (e.reps || 10) + '"></div>';
+  h += '<div id="f_defaults"><div class="setshead" style="grid-template-columns:1fr 1fr"><span>Séries par défaut</span><span>Répétitions par défaut</span></div>' +
+    '<div class="setshead" style="grid-template-columns:1fr 1fr;margin-top:4px"><input type="text" inputmode="numeric" id="f_sets" value="' + (e.sets || 4) + '"><input type="text" inputmode="numeric" id="f_reps" value="' + (e.reps || 10) + '"></div></div>';
   h += '<button class="btn primary" data-action="save-ex">Enregistrer</button>';
   if (id) h += '<button class="btn danger" data-action="del-ex">Supprimer l\u2019exercice</button>';
   openSheet(h);
@@ -694,16 +867,23 @@ function openExForm(id, partId, back) {
 function updateTypeUI() {
   var t = $('#f_type'); if (!t) return;
   var type = TYPES[t.value] ? t.value : 'halt';
-  $('#f_wbox').hidden = type === 'corps';
+  $('#f_wbox').hidden = type === 'corps' || type === 'cardio';
+  $('#f_defaults').hidden = type === 'cardio';
   $('#f_unit').textContent = TYPES[type].unit;
 }
 function saveEx() {
   var name = $('#f_name').value.trim();
   if (!name) { toast('Donne un nom à l\u2019exercice'); return; }
   var type = $('#f_type').value;
-  var weight = type === 'corps' ? null : parseN($('#f_weight').value);
-  var values = type === 'corps' ? [] : $('#f_values').value.split(/[;,]\s*|\s{2,}/).map(parseN).filter(function (v) { return v != null; });
-  var text = type === 'corps' ? '' : $('#f_text').value.trim();
+  var noW = type === 'corps' || type === 'cardio';
+  if (ui.exEdit) {
+    var e0 = exById(ui.exEdit);
+    if (e0 && e0.type !== type && (e0.type === 'cardio' || type === 'cardio') && S.logs.some(function (l) { return l.exId === e0.id; }) &&
+      !confirm('Cet exercice a déjà des enregistrements. Ils seront conservés mais affichés dans l\u2019ancien format. Continuer ?')) return;
+  }
+  var weight = noW ? null : parseN($('#f_weight').value);
+  var values = noW ? [] : $('#f_values').value.split(/[;,]\s*|\s{2,}/).map(parseN).filter(function (v) { return v != null; });
+  var text = noW ? '' : $('#f_text').value.trim();
   var sets = Math.max(1, Math.round(parseN($('#f_sets').value) || 4));
   var reps = Math.max(1, Math.round(parseN($('#f_reps').value) || 10));
   var partId = $('#f_part').value;
@@ -770,6 +950,19 @@ function move(list, id, dir) {
   save(); render();
 }
 
+/* ---------- Feuille « Mon poids » ---------- */
+function openWeight() {
+  ui.back = null;
+  var date = todayISO(), w = weightOn(date);
+  var h = sheetHead('Mon poids');
+  h += '<label class="field"><span>Date</span><input type="date" id="wDate" value="' + esc(date) + '"></label>';
+  h += '<label class="field big"><span>Poids (kg)</span><input id="wKg" type="text" inputmode="decimal" placeholder="kg" value="' + (w ? fmtN(w.kg) : '') + '"></label>';
+  h += '<button class="btn primary" data-action="save-weight">Enregistrer</button>';
+  h += '<button class="btn danger" data-action="del-weight">Supprimer la pesée de cette date</button>';
+  openSheet(h);
+  try { $('#wKg').focus(); } catch (err) {}
+}
+
 /* ---------- Export / import ---------- */
 function buildTxt() {
   var L = [], now = new Date();
@@ -784,6 +977,8 @@ function buildTxt() {
     L.push('==================================================');
     L.push('SÉANCE DU ' + fmtDate(d));
     L.push('==================================================');
+    var wd = weightOn(d);
+    if (wd) L.push('Poids de corps : ' + fmtN(wd.kg) + ' kg');
     parts().forEach(function (p) {
       var items = exsOf(p.id).map(function (e) { return { e: e, l: logFor(e.id, d) }; }).filter(function (x) { return x.l; });
       if (!items.length) return;
@@ -791,13 +986,20 @@ function buildTxt() {
       items.forEach(function (x) {
         var e = x.e;
         L.push('');
-        L.push('  ' + e.name + (e.group ? '  [parcours : ' + e.group + ']' : '') + '  (' + (e.type === 'corps' ? 'poids du corps' : 'poids ' + unitOf(e)) + ')');
-        x.l.sets.forEach(function (s, i) { L.push('    Série ' + (i + 1) + ' : ' + setText(e, s)); });
+        L.push('  ' + e.name + (e.group ? '  [parcours : ' + e.group + ']' : '') + '  (' + typeLabel(e) + ')');
+        x.l.sets.forEach(function (s, i) { L.push('    ' + setLabel(e) + (i + 1) + ' : ' + setText(e, s)); });
         if (x.l.note) L.push('    Remarque : ' + x.l.note);
       });
     });
     L.push('');
   });
+  if (S.weights.length) {
+    L.push('--------------------------------------------------');
+    L.push('POIDS DE CORPS');
+    L.push('--------------------------------------------------');
+    S.weights.slice().reverse().forEach(function (w) { L.push('  ' + fmtDate(w.date) + ' : ' + fmtN(w.kg) + ' kg'); });
+    L.push('');
+  }
   L.push('--------------------------------------------------');
   L.push('LISTE DES EXERCICES ET VALEURS DE DÉPART');
   L.push('--------------------------------------------------');
@@ -852,7 +1054,26 @@ document.addEventListener('click', function (ev) {
   if (!el) return;
   var a = el.dataset.action, id = el.dataset.id;
   switch (a) {
-    case 'tab': ui.tab = id; ui.back = null; closeSheet(); render(false); break;
+    case 'tab': ui.tab = id; if (id === 'prog') ui.progView = null; ui.back = null; closeSheet(); render(false); break;
+    case 'prog-sessions': ui.progView = 'sessions'; render(false); break;
+    case 'prog-progression': ui.progView = 'progression'; render(false); break;
+    case 'prog-back': ui.progView = null; render(false); break;
+    case 'toggle-sess': ui.openSess[id] = !ui.openSess[id]; render(); break;
+    case 'toggle-sesspart': ui.openSessPart[id] = !ui.openSessPart[id]; render(); break;
+    case 'go-part': ui.partId = id; ui.date = todayISO(); ui.tab = 'saisie'; render(false); break;
+    case 'open-weight': openWeight(); break;
+    case 'save-weight': {
+      var wd = $('#wDate').value, wv = parseN($('#wKg').value);
+      if (!wd) { toast('Choisis une date'); break; }
+      if (!weightOK(wv)) { toast('Indique un poids valide (en kg)'); break; }
+      setWeight(wd, wv); closeSheet(); render(); toast('Poids enregistré ✓'); break;
+    }
+    case 'del-weight': {
+      var wd2 = $('#wDate').value;
+      if (!weightOn(wd2)) { toast('Aucune pesée à cette date'); break; }
+      if (confirm('Supprimer la pesée du ' + fmtDate(wd2) + ' ?')) { setWeight(wd2, null); closeSheet(); render(); }
+      break;
+    }
     case 'close': closeOrBack(); break;
     case 'pick-part': ui.partId = id; render(); break;
     case 'toggle-part': ui.open[id] = !ui.open[id]; render(); break;
@@ -863,7 +1084,7 @@ document.addEventListener('click', function (ev) {
       openLog(id, el.dataset.date, el.dataset.from === 'detail' ? function () { openDetail(id); } : null); break;
     case 'add-set': {
       var e = exById(ui.logEx), s = readSets(), last = s[s.length - 1];
-      s.push({ w: last ? last.w : null, r: last ? last.r : (e.reps || 10) });
+      s.push(e.type === 'cardio' ? (last ? { v: last.v, d: last.d, rest: last.rest } : { v: null, d: null, rest: null }) : { w: last ? last.w : null, r: last ? last.r : (e.reps || 10) });
       $('#sets').innerHTML = setsHTML(e, s); break;
     }
     case 'del-set': {
@@ -930,6 +1151,13 @@ document.addEventListener('change', function (ev) {
   var t = ev.target;
   if (t.id === 'dayDate') { if (t.value) { ui.date = t.value; render(); } }
   else if (t.id === 'f_type') updateTypeUI();
+  else if (t.id === 'dayWeight') {
+    var v = parseN(t.value);
+    if (t.value.trim() === '') { setWeight(ui.date, null); toast('Poids retiré'); }
+    else if (!weightOK(v)) toast('Poids non valide (en kg)');
+    else { setWeight(ui.date, v); toast('Poids enregistré ✓'); }
+  }
+  else if (t.id === 'wDate') { var ww = weightOn(t.value); $('#wKg').value = ww ? fmtN(ww.kg) : ''; }
   else if (t.id === 'importFile') importJSON(t.files && t.files[0]);
 });
 document.addEventListener('focusin', function (ev) {
@@ -943,6 +1171,13 @@ document.addEventListener('input', function (ev) {
 });
 
 /* ---------- Démarrage ---------- */
+(function buildNav() {
+  var items = [['exos', '🏋️', 'Exercices'], ['prog', '📈', 'Progrès'], ['home', '🏠', 'Accueil'], ['saisie', '✏️', 'Saisir'], ['data', '💾', 'Données']];
+  $('#tabs').innerHTML = items.map(function (t) {
+    return '<button data-action="tab" data-id="' + t[0] + '"><span class="ico">' + t[1] + '</span>' + t[2] + '</button>';
+  }).join('');
+  var hb = $('#homeBtn'); if (hb && hb.parentNode) hb.parentNode.removeChild(hb);
+})();
 load();
 render(false);
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
@@ -954,7 +1189,7 @@ if (window.__TEST__) {
   window.__TEST__.api = {
     get S() { return S; }, buildTxt: buildTxt, vSaisie: vSaisie, vExos: vExos, vProg: vProg, vData: vData,
     stats: stats, exsOf: exsOf, parts: parts, openLog: openLog, openDetail: openDetail, openExForm: openExForm,
-    vHome: vHome, chartSVG: chartSVG, setsHTML: setsHTML, normalize: normalize, toDetailMode: toDetailMode, ui: ui, uid: uid
+    vHome: vHome, vSessions: vSessions, vProgression: vProgression, setWeight: setWeight, suggestParts: suggestParts, parseDur: parseDur, setText: setText, readSets: readSets, setLines: setLines, chartSVG: chartSVG, setsHTML: setsHTML, normalize: normalize, toDetailMode: toDetailMode, ui: ui, uid: uid
   };
 }
 })();
