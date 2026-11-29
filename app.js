@@ -77,7 +77,9 @@ function seed() {
   E(p, 'Cable tower, dos à la machine', 'cote', 15, { group: g });
   E(p, 'Dips', 'corps', null, { group: g });
 
-  p = P('Épaules', 'Échauffement : haltères de 2,5 kg ; note d\u2019origine : « 3 exos × 3 »');
+  p = P('Épaules');
+  g = 'Échauffement';
+  for (var w = 1; w <= 3; w++) E(p, 'Échauffement ' + w, 'halt', 2.5, { group: g, note: 'Note d\u2019origine : « 3 exos × 3 »' });
   g = 'Épaules avec haltères';
   E(p, 'Développé militaire avec haltères', 'halt', 26, { group: g });
   E(p, 'Développé militaire avec retour au milieu', 'halt', 12, { group: g });
@@ -107,7 +109,7 @@ function seed() {
   E(p, 'Biceps devant la salle de massage', 'cote', 35);
   E(p, 'Avant-bras', 'cote', 15);
 
-  return { version: 2, created: todayISO(), lastExport: null, parts: parts, exercises: exs, logs: [] };
+  return { version: 3, created: todayISO(), lastExport: null, parts: parts, exercises: exs, logs: [] };
 }
 
 /* ---------- Stockage ---------- */
@@ -123,6 +125,18 @@ function migrateV2(o) {
   var slots = found.map(function (e) { return e.order; }).sort(function (a, b) { return a - b; });
   found.forEach(function (e, i) { e.order = slots[i]; });
 }
+function migrateV3(o) {
+  // Échauffement des épaules : du bandeau vers un parcours de 3 lignes (noms à personnaliser).
+  var ep = o.parts.find(function (p) { return p.name === 'Épaules'; });
+  if (!ep) return;
+  if (ep.note === 'Échauffement : haltères de 2,5 kg ; note d\u2019origine : « 3 exos × 3 »') ep.note = '';
+  if (o.exercises.some(function (e) { return e.partId === ep.id && e.group === 'Échauffement'; })) return;
+  o.exercises.forEach(function (e) { if (e.partId === ep.id) e.order += 3; });
+  for (var i = 1; i <= 3; i++) {
+    o.exercises.push({ id: uid(), partId: ep.id, name: 'Échauffement ' + i, type: 'halt', weight: 2.5, values: [], startText: '',
+      note: 'Note d\u2019origine : « 3 exos × 3 »', group: 'Échauffement', sets: 4, reps: 10, weightDate: START_DATE, order: i - 1 });
+  }
+}
 function normalize(o) {
   o.parts = o.parts || []; o.exercises = o.exercises || []; o.logs = o.logs || [];
   o.exercises.forEach(function (e) {
@@ -135,6 +149,7 @@ function normalize(o) {
     if (!e.weightDate) e.weightDate = START_DATE;
   });
   if ((o.version || 1) < 2) { migrateV2(o); o.version = 2; }
+  if (o.version < 3) { migrateV3(o); o.version = 3; }
   return o;
 }
 function load() {
@@ -212,7 +227,7 @@ function setText(e, s) {
 }
 
 /* ---------- Interface : état ---------- */
-var ui = { tab: 'saisie', date: todayISO(), partId: null, open: {}, back: null, logEx: null, logDate: null, lastW: null };
+var ui = { tab: 'home', progOpen: {}, date: todayISO(), partId: null, open: {}, back: null, logEx: null, logDate: null, lastW: null };
 
 function toast(msg) {
   var t = $('#toast');
@@ -286,6 +301,40 @@ function backupDue() {
   if (S.logs.length < 3) return false;
   if (!S.lastExport) return true;
   return (Date.now() - Date.parse(S.lastExport)) > 14 * 86400000;
+}
+
+function daysAgo(iso) {
+  var n = Math.round((Date.parse(todayISO() + 'T12:00:00') - Date.parse(iso + 'T12:00:00')) / 86400000);
+  if (n <= 0) return 'aujourd\u2019hui';
+  if (n === 1) return 'hier';
+  return 'il y a ' + n + ' jours';
+}
+function partsDone(date) {
+  return parts().filter(function (p) { return exsOf(p.id).some(function (e) { return logFor(e.id, date); }); });
+}
+function lastDateOfPart(pid) {
+  var best = null;
+  exsOf(pid).forEach(function (e) { logsOf(e.id).forEach(function (l) { if (!best || l.date > best) best = l.date; }); });
+  return best;
+}
+function vHome() {
+  var dates = uniqDates();
+  var h = '<section class="hero"><h2>Salut Ilyas 👋</h2>';
+  if (dates.length) {
+    var d = dates[0], ps = partsDone(d);
+    h += '<p>Dernière séance : <b>' + fmtDate(d) + '</b> (' + daysAgo(d) + ')</p>' +
+      '<div class="chips">' + ps.map(function (p) { return '<span class="tag">' + esc(p.name) + '</span>'; }).join('') + '</div>';
+  } else {
+    h += '<p class="muted">Aucune séance enregistrée pour l\u2019instant. Commence par « Saisir ».</p>';
+  }
+  h += '</section>';
+  if (backupDue()) h += '<div class="warn">💾 Pas de sauvegarde récente. Une touche suffit :<button class="btn small" data-action="export-json">Sauvegarder maintenant</button></div>';
+  h += '<div class="homegrid">' +
+    '<button data-action="tab" data-id="exos"><span class="ico">🏋️</span>Exercices</button>' +
+    '<button data-action="tab" data-id="prog"><span class="ico">📈</span>Progrès</button>' +
+    '<button data-action="tab" data-id="saisie"><span class="ico">✏️</span>Saisir</button>' +
+    '<button data-action="tab" data-id="data"><span class="ico">💾</span>Données</button></div>';
+  return h;
 }
 
 function vSaisie() {
@@ -367,14 +416,20 @@ function vProg() {
     return h + '<div class="card"><p><b>Aucune séance enregistrée pour l\u2019instant.</b></p><p class="muted">Va dans « Saisir » pour enregistrer tes séries après ta séance. Ta progression apparaîtra ici.</p></div>';
   }
   parts().forEach(function (p) {
-    var items = exsOf(p.id).map(function (e) { return { e: e, st: stats(e) }; }).filter(function (x) { return x.st.logs.length; });
-    if (!items.length) return;
-    h += '<section class="card"><h3>' + esc(p.name) + '</h3>' + items.map(function (x) {
-      var e = x.e, st = x.st;
-      return '<button class="prow" data-action="open-detail" data-id="' + e.id + '"><span class="grow"><b>' + esc(e.name) + '</b>' +
-        '<small>Dernier : ' + esc(metricLabel(e, st.lastV)) + ' · Meilleur : ' + esc(st.best ? metricLabel(e, st.best.v) : '—') + '</small>' +
-        evoHTML(e, st) + '</span>' + chartSVG(st.pts, false) + '</button>';
-    }).join('') + '</section>';
+    var last = lastDateOfPart(p.id);
+    var open = !!last && !!ui.progOpen[p.id];
+    h += '<section class="card"><button class="part-toggle" data-action="toggle-prog" data-id="' + p.id + '"' + (last ? '' : ' disabled') + '>' +
+      '<span class="chev">' + (last ? (open ? '▾' : '▸') : '') + '</span><span><b>' + esc(p.name) + '</b>' +
+      '<small>' + (last ? 'Dernière fois : ' + fmtDate(last) + ' (' + daysAgo(last) + ')' : 'Pas encore fait') + '</small></span></button>';
+    if (open) {
+      exsOf(p.id).map(function (e) { return { e: e, st: stats(e) }; }).filter(function (x) { return x.st.logs.length; }).forEach(function (x) {
+        var e = x.e, st = x.st;
+        h += '<button class="prow" data-action="open-detail" data-id="' + e.id + '"><span class="grow"><b>' + esc(e.name) + '</b>' +
+          '<small>Dernier : ' + esc(metricLabel(e, st.lastV)) + ' · Meilleur : ' + esc(st.best ? metricLabel(e, st.best.v) : '—') + '</small>' +
+          evoHTML(e, st) + '</span>' + chartSVG(st.pts, false) + '</button>';
+      });
+    }
+    h += '</section>';
   });
   h += '<section class="card"><h3>Dernières séances</h3>' + dates.slice(0, 10).map(function (d) {
     var names = [], n = 0;
@@ -405,12 +460,13 @@ function vData() {
   return h;
 }
 
-var TITLES = { saisie: 'Saisir une séance', exos: 'Mes exercices', prog: 'Ma progression', data: 'Mes données' };
+var TITLES = { home: 'Accueil', saisie: 'Saisir une séance', exos: 'Mes exercices', prog: 'Ma progression', data: 'Mes données' };
 function render(keepScroll) {
   var y = window.scrollY || 0;
   $('#title').textContent = TITLES[ui.tab] || 'Muscu';
-  var f = { saisie: vSaisie, exos: vExos, prog: vProg, data: vData }[ui.tab] || vSaisie;
+  var f = { home: vHome, saisie: vSaisie, exos: vExos, prog: vProg, data: vData }[ui.tab] || vSaisie;
   $('#view').innerHTML = f();
+  $('#homeBtn').hidden = ui.tab === 'home';
   var tabs = document.querySelectorAll('#tabs button');
   Array.prototype.forEach.call(tabs, function (b) { b.classList.toggle('on', b.dataset.id === ui.tab); });
   window.scrollTo(0, keepScroll === false ? 0 : y);
@@ -796,10 +852,11 @@ document.addEventListener('click', function (ev) {
   if (!el) return;
   var a = el.dataset.action, id = el.dataset.id;
   switch (a) {
-    case 'tab': ui.tab = id; render(false); break;
+    case 'tab': ui.tab = id; ui.back = null; closeSheet(); render(false); break;
     case 'close': closeOrBack(); break;
     case 'pick-part': ui.partId = id; render(); break;
     case 'toggle-part': ui.open[id] = !ui.open[id]; render(); break;
+    case 'toggle-prog': ui.progOpen[id] = !ui.progOpen[id]; render(); break;
     case 'goto-day': ui.date = id; ui.tab = 'saisie'; render(false); break;
     case 'open-detail': openDetail(id); break;
     case 'open-log':
@@ -897,7 +954,7 @@ if (window.__TEST__) {
   window.__TEST__.api = {
     get S() { return S; }, buildTxt: buildTxt, vSaisie: vSaisie, vExos: vExos, vProg: vProg, vData: vData,
     stats: stats, exsOf: exsOf, parts: parts, openLog: openLog, openDetail: openDetail, openExForm: openExForm,
-    chartSVG: chartSVG, setsHTML: setsHTML, normalize: normalize, toDetailMode: toDetailMode, ui: ui, uid: uid
+    vHome: vHome, chartSVG: chartSVG, setsHTML: setsHTML, normalize: normalize, toDetailMode: toDetailMode, ui: ui, uid: uid
   };
 }
 })();

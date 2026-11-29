@@ -1,7 +1,7 @@
 // Service worker : permet d'ouvrir l'app même sans réseau.
 // Il ne touche JAMAIS aux données (elles sont dans le localStorage de l'app).
 // Pour forcer une mise à jour des fichiers après modification, change le numéro ci-dessous.
-var CACHE = 'muscu-v2';
+var CACHE = 'muscu-v3';
 var FILES = [
   './',
   'index.html',

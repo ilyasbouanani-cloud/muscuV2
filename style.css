@@ -154,3 +154,15 @@ summary { font-weight: 600; min-height: 40px; display: flex; align-items: center
 .center { text-align: center; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .warn .btn.small { display: block; margin-top: 8px; }
+
+.top { display: flex; align-items: center; gap: 10px; }
+.homebtn { width: 44px; height: 44px; flex: 0 0 auto; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: #fff; font-size: 20px; padding: 0; }
+.hero { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+.hero h2 { font-size: 26px; margin-bottom: 6px; }
+.tag { background: var(--accent); color: #fff; border-radius: 999px; padding: 6px 14px; font-weight: 600; font-size: 15px; }
+.homegrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.homegrid button { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 18px; min-height: 120px; font: inherit; font-size: 18px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.homegrid button .ico { font-size: 36px; }
+.homegrid button:active { border-color: var(--accent); background: var(--accent-soft); }
+.card > .part-toggle { width: 100%; }
+.part-toggle:disabled { color: var(--muted); }
